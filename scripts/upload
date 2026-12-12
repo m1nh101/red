@@ -1,41 +1,62 @@
 #!/usr/bin/env bash
-# Usage: upload.sh PWD_PATH [NAME]
-#   PWD_PATH  positional argument: local directory containing the file
-#   NAME      optional positional argument: file name (default: payload.bin)
-#   Local file uploaded = PWD_PATH + NAME
+# Upload files/folders to pwn.college dojo via scp.
+#
+# Usage: upload [-r] PATH [PATH...]
+#   PATH  full path to a file, or to a folder (folders require -r)
+#   -r    upload folders recursively
+#   -h    show this help
 
 set -euo pipefail
 
-KEY="/workspaces/binary_exploitation/scripts/key"   # fixed SSH key path, set this directly
+KEY="/workspaces/binary_exploitation/scripts/key"
+REMOTE_USER_HOST="hacker@dojo.pwn.college"
+REMOTE_DIR="/home/hacker"
 
 usage() {
-    echo "Usage: $0 PWD_PATH [NAME]" >&2
+    cat >&2 <<EOF
+Usage: $(basename "$0") [-r] PATH [PATH...]
+  PATH  full path to a file, or to a folder (folders require -r)
+  -r    upload folders recursively
+  -h    show this help
+
+Destination: ${REMOTE_USER_HOST}:${REMOTE_DIR}
+EOF
+    exit "${1:-1}"
+}
+
+die() {
+    echo "Error: $*" >&2
     exit 1
 }
 
-if [[ $# -lt 1 || $# -gt 2 ]]; then
-    usage
-fi
+RECURSIVE=0
+while getopts ":rh" opt; do
+    case "$opt" in
+        r) RECURSIVE=1 ;;
+        h) usage 0 ;;
+        \?) echo "Error: unknown option -$OPTARG" >&2; usage 1 ;;
+    esac
+done
+shift $((OPTIND - 1))
 
-case "$1" in
-    -h|--help) usage ;;
-esac
+[[ $# -ge 1 ]] || usage 1
+[[ -f "$KEY" ]] || die "key file not found: $KEY"
 
-PWD_PATH="$1"
-NAME="${2:-payload.bin}"
+paths=()
+for p in "$@"; do
+    if [[ -f "$p" ]]; then
+        paths+=("$p")
+    elif [[ -d "$p" ]]; then
+        (( RECURSIVE )) || die "'$p' is a directory (use -r)"
+        # Strip trailing slashes so the folder itself is copied
+        while [[ "$p" == */ && "$p" != "/" ]]; do p="${p%/}"; done
+        paths+=("$p")
+    else
+        die "not found: $p"
+    fi
+done
 
-# Ensure the directory path ends with a single slash before joining the name
-PWD_PATH="${PWD_PATH%/}/"
-FULL_PATH="${PWD_PATH}${NAME}"
+scp_opts=(-i "$KEY")
+(( RECURSIVE )) && scp_opts+=(-r)
 
-if [[ ! -f "$KEY" ]]; then
-    echo "Error: key file not found: $KEY" >&2
-    exit 1
-fi
-
-if [[ ! -f "$FULL_PATH" ]]; then
-    echo "Error: file not found: $FULL_PATH" >&2
-    exit 1
-fi
-
-scp -i "$KEY" "$FULL_PATH" hacker@dojo.pwn.college:/home/hacker
+scp "${scp_opts[@]}" -- "${paths[@]}" "${REMOTE_USER_HOST}:${REMOTE_DIR}"

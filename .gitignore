@@ -19,3 +19,5 @@
 /scripts/.env
 
 /__pycache__
+
+/tmp/*
